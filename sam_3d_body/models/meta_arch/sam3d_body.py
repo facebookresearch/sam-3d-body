@@ -1622,6 +1622,7 @@ class SAM3DBody(BaseModel):
                 ...
             ] = 0  # pred_pose_raw is not valid anymore
             pose_output["mhr"]["mhr_model_params"] = mhr_model_params
+            pose_output["mhr"]["joint_global_rots"] = joint_global_rots
 
         ########################################################
         # Project to 2D
