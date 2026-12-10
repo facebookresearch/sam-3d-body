@@ -103,6 +103,12 @@ class MHRHead(nn.Module):
         self.nonhand_param_idxs = nn.Parameter(
             torch.zeros(145).long(), requires_grad=False
         )
+        # Indices rather than a mask on the CPU, which synchronized the device with the
+        # host each time it was used to index a tensor on the device.
+        self.register_buffer(
+            "hand_param_idxs", mhr_param_hand_mask.nonzero().flatten(), persistent=False
+        )
+        self._faces_numpy = None
 
         # Load MHR itself
         if MOMENTUM_ENABLED:
@@ -268,6 +274,12 @@ class MHRHead(nn.Module):
         else:
             return tuple(to_return)
 
+    def faces_numpy(self):
+        # Copied from the device once, rather than at each call of forward.
+        if self._faces_numpy is None:
+            self._faces_numpy = self.faces.cpu().numpy()
+        return self._faces_numpy
+
     def forward(
         self,
         x: torch.Tensor,
@@ -302,7 +314,7 @@ class MHRHead(nn.Module):
         ### Convert to eulers (and trans)
         pred_pose_euler = compact_cont_to_model_params_body(pred_pose_cont)
         ### Zero-out hands
-        pred_pose_euler[:, mhr_param_hand_mask] = 0
+        pred_pose_euler[:, self.hand_param_idxs] = 0
         ### Zero-out jaw
         pred_pose_euler[:, -3:] = 0
 
@@ -361,7 +373,7 @@ class MHRHead(nn.Module):
             "pred_joint_coords": (
                 jcoords.reshape(batch_size, -1, 3) if jcoords is not None else None
             ),
-            "faces": self.faces.cpu().numpy(),
+            "faces": self.faces_numpy(),
             "joint_global_rots": joint_global_rots,
             "mhr_model_params": mhr_model_params,
         }

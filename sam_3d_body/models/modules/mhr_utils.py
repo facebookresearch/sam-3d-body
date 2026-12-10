@@ -1,5 +1,6 @@
 # Copyright (c) Meta Platforms, Inc. and affiliates.
 
+import functools
 import json
 import math
 import os.path as osp
@@ -197,7 +198,9 @@ def compact_cont_to_model_params_hand(hand_cont):
     )
 
     # Finally, assemble into a 27-dim vector, ordered by joint, then XYZ.
-    hand_model_params = torch.zeros(*hand_cont.shape[:-1], 27).to(hand_cont)
+    hand_model_params = torch.zeros(
+        *hand_cont.shape[:-1], 27, dtype=hand_cont.dtype, device=hand_cont.device
+    )
     hand_model_params[..., mask_model_params_threedofs] = hand_model_params_threedofs
     hand_model_params[..., mask_model_params_onedofs] = hand_model_params_onedofs
 
@@ -239,7 +242,12 @@ def compact_model_params_to_cont_hand(hand_model_params):
     ).flatten(-2, -1)
 
     # Finally, assemble into a 27-dim vector, ordered by joint, then XYZ.
-    hand_cont = torch.zeros(*hand_model_params.shape[:-1], 54).to(hand_model_params)
+    hand_cont = torch.zeros(
+        *hand_model_params.shape[:-1],
+        54,
+        dtype=hand_model_params.dtype,
+        device=hand_model_params.device,
+    )
     hand_cont[..., mask_cont_threedofs] = hand_cont_threedofs
     hand_cont[..., mask_cont_onedofs] = hand_cont_onedofs
 
@@ -318,12 +326,28 @@ def compact_cont_to_rotmat_body(body_pose_cont, inflate_trans=False):
     return body_rotmat_params
 
 
-def compact_cont_to_model_params_body(body_pose_cont):
+@functools.lru_cache
+def _body_param_idxs(device):
+    # On the device, made once per device: indexing with tensors on the CPU copies them
+    # to the device first, which synchronizes the device with the host.
     # fmt: off
     all_param_3dof_rot_idxs = torch.LongTensor([(0, 2, 4), (6, 8, 10), (12, 13, 14), (15, 16, 17), (18, 19, 20), (21, 22, 23), (24, 25, 26), (27, 28, 29), (34, 35, 36), (37, 38, 39), (44, 45, 46), (53, 54, 55), (64, 65, 66), (85, 69, 73), (86, 70, 79), (87, 71, 82), (88, 72, 76), (91, 92, 93), (112, 96, 100), (113, 97, 106), (114, 98, 109), (115, 99, 103), (130, 131, 132)])
     all_param_1dof_rot_idxs = torch.LongTensor([1, 3, 5, 7, 9, 11, 30, 31, 32, 33, 40, 41, 42, 43, 47, 48, 49, 50, 51, 52, 56, 57, 58, 59, 60, 61, 62, 63, 67, 68, 74, 75, 77, 78, 80, 81, 83, 84, 89, 90, 94, 95, 101, 102, 104, 105, 107, 108, 110, 111, 116, 117, 118, 119, 120, 121, 122, 123])
     all_param_1dof_trans_idxs = torch.LongTensor([124, 125, 126, 127, 128, 129])
     # fmt: on
+    return (
+        all_param_3dof_rot_idxs.to(device),
+        all_param_1dof_rot_idxs.to(device),
+        all_param_1dof_trans_idxs.to(device),
+    )
+
+
+def compact_cont_to_model_params_body(body_pose_cont):
+    (
+        all_param_3dof_rot_idxs,
+        all_param_1dof_rot_idxs,
+        all_param_1dof_trans_idxs,
+    ) = _body_param_idxs(body_pose_cont.device)
     num_3dof_angles = len(all_param_3dof_rot_idxs) * 3
     num_1dof_angles = len(all_param_1dof_rot_idxs)
     num_1dof_trans = len(all_param_1dof_trans_idxs)
@@ -346,7 +370,12 @@ def compact_cont_to_model_params_body(body_pose_cont):
     ## Nothing to do for trans
     body_params_trans = body_cont_trans
     # Put them together
-    body_pose_params = torch.zeros(*body_pose_cont.shape[:-1], 133).to(body_pose_cont)
+    body_pose_params = torch.zeros(
+        *body_pose_cont.shape[:-1],
+        133,
+        dtype=body_pose_cont.dtype,
+        device=body_pose_cont.device,
+    )
     body_pose_params[..., all_param_3dof_rot_idxs.flatten()] = body_params_3dofs
     body_pose_params[..., all_param_1dof_rot_idxs] = body_params_1dofs
     body_pose_params[..., all_param_1dof_trans_idxs] = body_params_trans
