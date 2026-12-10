@@ -175,11 +175,17 @@ class SAM3DBody(BaseModel):
             self.backbone.patch_size,
         )
 
-        self.keypoint_embedding_idxs = list(range(70))
+        # Buffers rather than lists: indexing with a list copies it to the device first,
+        # which synchronizes the device with the host.
+        self.register_buffer(
+            "keypoint_embedding_idxs", torch.arange(70), persistent=False
+        )
         self.keypoint_embedding = nn.Embedding(
             len(self.keypoint_embedding_idxs), self.cfg.MODEL.DECODER.DIM
         )
-        self.keypoint_embedding_idxs_hand = list(range(70))
+        self.register_buffer(
+            "keypoint_embedding_idxs_hand", torch.arange(70), persistent=False
+        )
         self.keypoint_embedding_hand = nn.Embedding(
             len(self.keypoint_embedding_idxs_hand), self.cfg.MODEL.DECODER.DIM
         )
@@ -216,13 +222,17 @@ class SAM3DBody(BaseModel):
         )
 
         # Do all KPS
-        self.keypoint3d_embedding_idxs = list(range(70))
+        self.register_buffer(
+            "keypoint3d_embedding_idxs", torch.arange(70), persistent=False
+        )
         self.keypoint3d_embedding = nn.Embedding(
             len(self.keypoint3d_embedding_idxs), self.cfg.MODEL.DECODER.DIM
         )
 
         # Assume always do full body for the hand decoder
-        self.keypoint3d_embedding_idxs_hand = list(range(70))
+        self.register_buffer(
+            "keypoint3d_embedding_idxs_hand", torch.arange(70), persistent=False
+        )
         self.keypoint3d_embedding_hand = nn.Embedding(
             len(self.keypoint3d_embedding_idxs_hand), self.cfg.MODEL.DECODER.DIM
         )
@@ -1115,7 +1125,11 @@ class SAM3DBody(BaseModel):
         condition_info = self._get_decoder_condition(batch)
 
         # Initial estimate with a dummy prompt
-        keypoints_prompt = torch.zeros((batch_size * num_person, 1, 3)).to(batch["img"])
+        keypoints_prompt = torch.zeros(
+            (batch_size * num_person, 1, 3),
+            dtype=batch["img"].dtype,
+            device=batch["img"].device,
+        )
         keypoints_prompt[:, :, -1] = -2
 
         # Forward promptable decoder to get updated pose tokens and regression output
@@ -1175,17 +1189,23 @@ class SAM3DBody(BaseModel):
 
         return output
 
+    @staticmethod
+    def _batch_idx(batch: Dict, n: int) -> torch.Tensor:
+        # Indices on the batch's device: indexing with a Python list copies it to the
+        # device first, which synchronizes the device with the host.
+        return torch.arange(n, device=batch["img"].device)
+
     def forward_step(
         self, batch: Dict, decoder_type: str = "body"
     ) -> Tuple[Dict, Dict]:
         batch_size, num_person = batch["img"].shape[:2]
 
         if decoder_type == "body":
-            self.hand_batch_idx = []
-            self.body_batch_idx = list(range(batch_size * num_person))
+            self.hand_batch_idx = self._batch_idx(batch, 0)
+            self.body_batch_idx = self._batch_idx(batch, batch_size * num_person)
         elif decoder_type == "hand":
-            self.hand_batch_idx = list(range(batch_size * num_person))
-            self.body_batch_idx = []
+            self.hand_batch_idx = self._batch_idx(batch, batch_size * num_person)
+            self.body_batch_idx = self._batch_idx(batch, 0)
         else:
             ValueError("Invalid decoder type: ", decoder_type)
 
@@ -1385,8 +1405,8 @@ class SAM3DBody(BaseModel):
         # We use the wrist location from the hand decoder and the elbow location
         # from the body decoder as prompts to get an updated body pose estimation.
         batch_size, num_person = batch["img"].shape[:2]
-        self.hand_batch_idx = []
-        self.body_batch_idx = list(range(batch_size * num_person))
+        self.hand_batch_idx = self._batch_idx(batch, 0)
+        self.body_batch_idx = self._batch_idx(batch, batch_size * num_person)
 
         ## Get right & left wrist keypoints from crops; full image. Each are B x 1 x 2
         kps_right_wrist_idx = 41

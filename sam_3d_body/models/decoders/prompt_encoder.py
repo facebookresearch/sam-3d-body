@@ -118,12 +118,30 @@ class PromptEncoder(nn.Module):
         """
         assert points.min() >= 0 and points.max() <= 1
         point_embedding = self.pe_layer._pe_encoding(points.to(torch.float))
-        point_embedding[labels == -2] = 0.0  # invalid points
-        point_embedding[labels == -2] += self.invalid_point_embed.weight
-        point_embedding[labels == -1] = 0.0
-        point_embedding[labels == -1] += self.not_a_point_embed.weight
-        for i in range(self.num_body_joints):
-            point_embedding[labels == i] += self.point_embeddings[i].weight
+        # Selected with torch.where rather than boolean-mask indexing (one mask per
+        # joint), which synchronized the device with the host about 140 times per call.
+        point_embedding = torch.where(
+            (labels == -2)[..., None],  # invalid points
+            self.invalid_point_embed.weight.to(point_embedding.dtype),
+            point_embedding,
+        )
+        point_embedding = torch.where(
+            (labels == -1)[..., None],
+            self.not_a_point_embed.weight.to(point_embedding.dtype),
+            point_embedding,
+        )
+        is_joint = (
+            (labels >= 0) & (labels < self.num_body_joints) & (labels == labels.round())
+        )
+        joint_embeddings = torch.cat([e.weight for e in self.point_embeddings]).to(
+            point_embedding.dtype
+        )
+        joint_idxs = labels.clamp(0, self.num_body_joints - 1).long()
+        point_embedding = torch.where(
+            is_joint[..., None],
+            point_embedding + joint_embeddings[joint_idxs],
+            point_embedding,
+        )
 
         point_mask = labels > -2
         return point_embedding, point_mask
